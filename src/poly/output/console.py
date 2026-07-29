@@ -10,7 +10,7 @@ import os
 import sys
 from collections.abc import Callable
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from rich import box
@@ -20,6 +20,14 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 from rich.theme import Theme
+
+if TYPE_CHECKING:
+    from poly.handlers.functions_api import (
+        FunctionDeploymentRecord,
+        FunctionFlowStepReference,
+        RemoteFunction,
+        ValidationIssue,
+    )
 
 # Global verbose flag — set by CLI before commands run
 _verbose = False
@@ -107,6 +115,11 @@ def print_file_list(title: str, files: list[str], style: str) -> None:
 def print_diff(diff: str) -> None:
     """Print a unified diff with syntax highlighting."""
     console.print(Syntax(diff, "diff", theme="ansi_dark", line_numbers=False))
+
+
+def print_code(code: str, line_numbers: bool = True) -> None:
+    """Print Python code with syntax highlighting."""
+    console.print(Syntax(code, "python", theme="ansi_dark", line_numbers=line_numbers))
 
 
 def print_branches(branches: dict[str, str] | list[str], current_branch: str | None) -> None:
@@ -853,3 +866,104 @@ def handle_exception(exc: Exception) -> None:
         err_console.print("[muted]Run with --verbose for the full traceback.[/muted]")
 
     sys.exit(1)
+
+
+def print_functions(functions: list["RemoteFunction"]) -> None:
+    """Print a table of Functions (from the public Functions API).
+
+    Args:
+        functions: The functions to display.
+    """
+    table = Table(box=None, show_header=True, header_style="bold", padding=(0, 1))
+    table.add_column("Function ID", style="bold yellow", no_wrap=True)
+    table.add_column("Name", no_wrap=True)
+    table.add_column("Type", no_wrap=True)
+    table.add_column("Active", no_wrap=True)
+    table.add_column("Usage", no_wrap=True, justify="right")
+    table.add_column("Description", overflow="fold")
+
+    for fn in functions:
+        table.add_row(
+            fn.function_id,
+            fn.name,
+            fn.function_type or "—",
+            "yes" if fn.active else "no",
+            str(fn.usage_count),
+            fn.description or "—",
+        )
+    console.print(table)
+
+
+def print_function_detail(fn: "RemoteFunction") -> None:
+    """Print detailed information for a single Function.
+
+    Args:
+        fn: The function to display.
+    """
+    console.print(f"[bold]Function[/bold] [yellow]{fn.name}[/yellow] ({fn.function_id})")
+    console.print(f"Type: {fn.function_type or '—'}")
+    console.print(f"Description: {fn.description or '—'}")
+    console.print(f"Active: {'yes' if fn.active else 'no'}")
+    console.print(f"Usage count: {fn.usage_count}")
+    console.print(f"Version: {fn.version or '—'}")
+    if fn.parameters:
+        console.print("Parameters:")
+        for p in fn.parameters:
+            console.print(f"  - {p.name} ({p.type}): {p.description}")
+    if fn.errors:
+        console.print("[error]Errors:[/error]")
+        for err in fn.errors:
+            console.print(f"  [error]-[/error] line {err.lineno}: {err.message}")
+    console.print()
+    print_code(fn.code)
+
+
+def print_function_references(references: list["FunctionFlowStepReference"]) -> None:
+    """Print the flow steps that reference a Function.
+
+    Args:
+        references: The flow step references to display.
+    """
+    if not references:
+        console.print("[muted]No references.[/muted]")
+        return
+
+    table = Table(box=None, show_header=True, header_style="bold", padding=(0, 1))
+    table.add_column("Flow", no_wrap=True)
+    table.add_column("Step", no_wrap=True)
+    for ref in references:
+        table.add_row(ref.flow_name, ref.step_name)
+    console.print(table)
+
+
+def print_function_deployments(deployments: list["FunctionDeploymentRecord"]) -> None:
+    """Print the deployment history for a project's functions.
+
+    Args:
+        deployments: The deployment records to display.
+    """
+    table = Table(box=None, show_header=True, header_style="bold", padding=(0, 1))
+    table.add_column("Environment", style="cyan", no_wrap=True)
+    table.add_column("Deployment Version", style="bold yellow", no_wrap=True)
+    table.add_column("Deployed At", no_wrap=True)
+    table.add_column("Functions", overflow="fold")
+    for d in deployments:
+        table.add_row(d.environment, d.deployment_version, d.deployed_at, ", ".join(d.function_ids))
+    console.print(table)
+
+
+def print_function_validation_issues(valid: bool, issues: list["ValidationIssue"]) -> None:
+    """Print the result of validating a branch's functions.
+
+    Args:
+        valid: Whether the branch's functions passed validation.
+        issues: The reported issues, if any.
+    """
+    if valid:
+        success("Functions are valid.")
+        return
+
+    error("Functions failed validation.")
+    for issue in issues:
+        location = f" ({issue.function_name})" if issue.function_name else ""
+        console.print(f"  [error]-[/error] {issue.type}{location}: {issue.detail}")

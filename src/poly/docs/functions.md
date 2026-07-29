@@ -4,6 +4,8 @@
 
 Functions are Python files that add deterministic logic to your agent. They can be called by the LLM during conversation, used as flow steps, or run automatically at call start/end.
 
+> To manage functions programmatically instead of via local files, see [functions_api](functions_api.md).
+
 ## Location
 ```
 functions/                          # Global functions

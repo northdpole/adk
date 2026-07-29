@@ -8,6 +8,15 @@ from typing import Any, NoReturn, Optional
 import requests
 from google.protobuf.message import Message
 
+from poly.handlers.functions_api import (
+    ExecuteFunctionResult,
+    FunctionDeploymentRecord,
+    FunctionFlowStepReference,
+    FunctionsAPIHandler,
+    RemoteFunction,
+    StartEndFunction,
+    ValidationIssue,
+)
 from poly.handlers.platform_api import PlatformAPIHandler
 from poly.handlers.sdk import SourcererAPIError
 from poly.handlers.sync_client import SyncClientHandler
@@ -724,3 +733,157 @@ class AgentStudioInterface:
         return PlatformAPIHandler.get_conversation_audio(
             region, project_id, conversation_id, direction, redacted
         )
+
+    # -- Functions API ------------------------------------------------------
+    # Public REST API for managing/executing user-defined Functions. Distinct
+    # from the local-file/decorator Functions synced via push/pull.
+
+    @staticmethod
+    def list_functions(
+        region: str, project_id: str, branch_id: str, limit: int = 20, offset: int = 0
+    ) -> list[RemoteFunction]:
+        """List functions for a branch."""
+        return FunctionsAPIHandler.list_functions(region, project_id, branch_id, limit, offset)
+
+    @staticmethod
+    def get_function(
+        region: str, project_id: str, branch_id: str, function_id: str
+    ) -> RemoteFunction:
+        """Get a single function by ID."""
+        return FunctionsAPIHandler.get_function(region, project_id, branch_id, function_id)
+
+    @staticmethod
+    def create_function(
+        region: str,
+        project_id: str,
+        branch_id: str,
+        name: str,
+        description: str,
+        code: str,
+        parameters: Optional[list[dict[str, Any]]] = None,
+        delay_control: Optional[dict[str, Any]] = None,
+    ) -> RemoteFunction:
+        """Create a new function on a branch.
+
+        Raises:
+            FunctionConflictError: On a 409 name collision (a ValueError subclass).
+        """
+        return FunctionsAPIHandler.create_function(
+            region, project_id, branch_id, name, description, code, parameters, delay_control
+        )
+
+    @staticmethod
+    def update_function(
+        region: str,
+        project_id: str,
+        branch_id: str,
+        function_id: str,
+        updates: dict[str, Any],
+        force: bool = False,
+    ) -> RemoteFunction:
+        """Patch a function.
+
+        Raises:
+            FunctionConflictError: On a 409 conflict, unless force=True (a ValueError subclass).
+        """
+        return FunctionsAPIHandler.update_function(
+            region, project_id, branch_id, function_id, updates, force
+        )
+
+    @staticmethod
+    def delete_function(
+        region: str, project_id: str, branch_id: str, function_id: str, force: bool = False
+    ) -> None:
+        """Delete a function.
+
+        Raises:
+            FunctionConflictError: On a 409 conflict, unless force=True (a ValueError subclass).
+        """
+        FunctionsAPIHandler.delete_function(region, project_id, branch_id, function_id, force)
+
+    @staticmethod
+    def execute_function(
+        region: str, project_id: str, branch_id: str, function_id: str, args: dict[str, Any]
+    ) -> ExecuteFunctionResult:
+        """Execute a function with the given arguments."""
+        return FunctionsAPIHandler.execute_function(
+            region, project_id, branch_id, function_id, args
+        )
+
+    @staticmethod
+    def duplicate_function(
+        region: str,
+        project_id: str,
+        branch_id: str,
+        function_id: str,
+        name: Optional[str] = None,
+    ) -> RemoteFunction:
+        """Duplicate a function, optionally with a new name.
+
+        Raises:
+            FunctionConflictError: On a 409 explicit-name collision (a ValueError subclass).
+        """
+        return FunctionsAPIHandler.duplicate_function(
+            region, project_id, branch_id, function_id, name
+        )
+
+    @staticmethod
+    def deploy_functions(region: str, project_id: str, branch_id: str) -> dict[str, Any]:
+        """Deploy all draft functions on a branch."""
+        return FunctionsAPIHandler.deploy_functions(region, project_id, branch_id)
+
+    @staticmethod
+    def validate_functions(
+        region: str, project_id: str, branch_id: str
+    ) -> tuple[bool, list[ValidationIssue]]:
+        """Validate all functions on a branch for orphaned refs/syntax errors."""
+        return FunctionsAPIHandler.validate_functions(region, project_id, branch_id)
+
+    @staticmethod
+    def get_function_references(
+        region: str, project_id: str, branch_id: str, function_id: str
+    ) -> list[FunctionFlowStepReference]:
+        """Get flow step references for a function."""
+        return FunctionsAPIHandler.get_function_references(
+            region, project_id, branch_id, function_id
+        )
+
+    @staticmethod
+    def get_function_type_definitions(
+        region: str, project_id: str, branch_id: str, function_id: str
+    ) -> str:
+        """Get Python type stubs (Conversation/Flow classes) for IDE autocomplete."""
+        return FunctionsAPIHandler.get_function_type_definitions(
+            region, project_id, branch_id, function_id
+        )
+
+    @staticmethod
+    def get_start_function(region: str, project_id: str, branch_id: str) -> StartEndFunction:
+        """Get the branch's start_function."""
+        return FunctionsAPIHandler.get_start_function(region, project_id, branch_id)
+
+    @staticmethod
+    def update_start_function(
+        region: str, project_id: str, branch_id: str, code: str
+    ) -> StartEndFunction:
+        """Update the branch's start_function code."""
+        return FunctionsAPIHandler.update_start_function(region, project_id, branch_id, code)
+
+    @staticmethod
+    def get_end_function(region: str, project_id: str, branch_id: str) -> StartEndFunction:
+        """Get the branch's end_function."""
+        return FunctionsAPIHandler.get_end_function(region, project_id, branch_id)
+
+    @staticmethod
+    def update_end_function(
+        region: str, project_id: str, branch_id: str, code: str
+    ) -> StartEndFunction:
+        """Update the branch's end_function code."""
+        return FunctionsAPIHandler.update_end_function(region, project_id, branch_id, code)
+
+    @staticmethod
+    def list_function_deployments(
+        region: str, project_id: str, branch_id: str
+    ) -> list[FunctionDeploymentRecord]:
+        """List function deployment history across environments."""
+        return FunctionsAPIHandler.list_function_deployments(region, project_id, branch_id)

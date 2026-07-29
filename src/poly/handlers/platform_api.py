@@ -130,6 +130,10 @@ class PlatformAPIHandler:
             )
             raise
 
+        if not api_response.text.strip():
+            # e.g. a 204 No Content response
+            return {}
+
         try:
             api_response = api_response.json()
         except json.JSONDecodeError as e:

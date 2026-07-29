@@ -16,6 +16,7 @@ import sys
 import webbrowser
 from argparse import SUPPRESS, ArgumentParser, RawTextHelpFormatter
 from contextlib import nullcontext
+from dataclasses import asdict
 from importlib.metadata import version as get_package_version
 from collections import Counter
 from typing import Any, Optional
@@ -58,10 +59,17 @@ from poly.output.console import (
     print_deployment_show,
     print_welcome_message,
     mask_api_key,
+    print_functions,
+    print_function_detail,
+    print_function_references,
+    print_function_deployments,
+    print_function_validation_issues,
+    print_code,
 )
 from poly.output.json_output import json_print, commands_to_dicts
 from poly.handlers.github_api_handler import GitHubAPIHandler
 from poly.handlers.auth0_handler import Auth0Handler
+from poly.handlers.functions_api import FunctionConflictError
 from poly.handlers.interface import (
     REGIONS,
     AgentStudioInterface,
@@ -1149,6 +1157,198 @@ class AgentStudioCLI:
             help="Show what would be rolled back without actually rolling back. Displays the target deployment and reverted deployments.",
         )
 
+        # FUNCTIONS (public Functions REST API — list/get/create/update/delete/
+        # execute/duplicate/deploy/validate on the project's current branch)
+        functions_path_parent = ArgumentParser(add_help=False)
+        functions_path_parent.add_argument(
+            "--path",
+            type=str,
+            default=os.getcwd(),
+            help="Base path to the project. Defaults to current working directory.",
+        )
+
+        functions_parser = subparsers.add_parser(
+            "functions",
+            parents=[verbose_parent],
+            help="Manage Functions via the public Functions REST API.",
+            description=(
+                "Manage Functions via the public Functions REST API, scoped to the "
+                "project's current branch.\n\n"
+                "Examples:\n"
+                "  poly functions list\n"
+                "  poly functions get <function_id>\n"
+                "  poly functions create --name my_func --description 'desc' --code-file func.py\n"
+                "  poly functions execute <function_id> --args '{\"x\": 1}'\n"
+                "  poly functions deploy\n"
+            ),
+            formatter_class=RawTextHelpFormatter,
+        )
+        functions_subparsers = functions_parser.add_subparsers(
+            dest="functions_subcommand", required=True
+        )
+
+        functions_list_parser = functions_subparsers.add_parser(
+            "list",
+            parents=[functions_path_parent, json_parent, verbose_parent],
+            help="List functions on the current branch.",
+        )
+        functions_list_parser.add_argument("--limit", type=int, default=20)
+        functions_list_parser.add_argument("--offset", type=int, default=0)
+        functions_list_parser.set_defaults(functions_subcommand="list")
+
+        functions_get_parser = functions_subparsers.add_parser(
+            "get",
+            parents=[functions_path_parent, json_parent, verbose_parent],
+            help="Get a single function by ID.",
+        )
+        functions_get_parser.add_argument("function_id", type=str)
+        functions_get_parser.set_defaults(functions_subcommand="get")
+
+        functions_create_parser = functions_subparsers.add_parser(
+            "create",
+            parents=[functions_path_parent, json_parent, verbose_parent],
+            help="Create a new function.",
+        )
+        functions_create_parser.add_argument("--name", type=str, required=True)
+        functions_create_parser.add_argument("--description", type=str, required=True)
+        functions_create_parser.add_argument(
+            "--code-file", type=str, required=True, metavar="FILE", dest="code_file"
+        )
+        functions_create_parser.add_argument(
+            "--parameters",
+            type=str,
+            default=None,
+            help='JSON list of parameters, e.g. \'[{"name": "x", "type": "str", "description": "..."}]\'',
+        )
+        functions_create_parser.set_defaults(functions_subcommand="create")
+
+        functions_update_parser = functions_subparsers.add_parser(
+            "update",
+            parents=[functions_path_parent, json_parent, verbose_parent],
+            help="Update an existing function.",
+        )
+        functions_update_parser.add_argument("function_id", type=str)
+        functions_update_parser.add_argument("--name", type=str, default=None)
+        functions_update_parser.add_argument("--description", type=str, default=None)
+        functions_update_parser.add_argument(
+            "--code-file", type=str, default=None, metavar="FILE", dest="code_file"
+        )
+        functions_update_parser.add_argument("--parameters", type=str, default=None)
+        functions_update_parser.add_argument(
+            "--force", "-f", action="store_true", help="Override an orphaned-reference conflict."
+        )
+        functions_update_parser.set_defaults(functions_subcommand="update")
+
+        functions_delete_parser = functions_subparsers.add_parser(
+            "delete",
+            parents=[functions_path_parent, json_parent, verbose_parent],
+            help="Delete a function.",
+        )
+        functions_delete_parser.add_argument("function_id", type=str)
+        functions_delete_parser.add_argument(
+            "--force", "-f", action="store_true", help="Override an orphaned-reference conflict."
+        )
+        functions_delete_parser.set_defaults(functions_subcommand="delete")
+
+        functions_execute_parser = functions_subparsers.add_parser(
+            "execute",
+            parents=[functions_path_parent, json_parent, verbose_parent],
+            help="Execute a function with the given arguments.",
+        )
+        functions_execute_parser.add_argument("function_id", type=str)
+        functions_execute_parser.add_argument(
+            "--args", type=str, default="{}", help="JSON object of arguments to pass."
+        )
+        functions_execute_parser.set_defaults(functions_subcommand="execute")
+
+        functions_duplicate_parser = functions_subparsers.add_parser(
+            "duplicate",
+            parents=[functions_path_parent, json_parent, verbose_parent],
+            help="Duplicate a function.",
+        )
+        functions_duplicate_parser.add_argument("function_id", type=str)
+        functions_duplicate_parser.add_argument("--name", type=str, default=None)
+        functions_duplicate_parser.set_defaults(functions_subcommand="duplicate")
+
+        functions_deploy_parser = functions_subparsers.add_parser(
+            "deploy",
+            parents=[functions_path_parent, json_parent, verbose_parent],
+            help="Deploy all draft functions on the current branch.",
+        )
+        functions_deploy_parser.set_defaults(functions_subcommand="deploy")
+
+        functions_validate_parser = functions_subparsers.add_parser(
+            "validate",
+            parents=[functions_path_parent, json_parent, verbose_parent],
+            help="Validate all functions on the current branch.",
+        )
+        functions_validate_parser.set_defaults(functions_subcommand="validate")
+
+        functions_references_parser = functions_subparsers.add_parser(
+            "references",
+            parents=[functions_path_parent, json_parent, verbose_parent],
+            help="Show flow steps that reference a function.",
+        )
+        functions_references_parser.add_argument("function_id", type=str)
+        functions_references_parser.set_defaults(functions_subcommand="references")
+
+        functions_type_defs_parser = functions_subparsers.add_parser(
+            "type-definitions",
+            parents=[functions_path_parent, json_parent, verbose_parent],
+            help="Show Python type stubs for IDE autocomplete for a function.",
+        )
+        functions_type_defs_parser.add_argument("function_id", type=str)
+        functions_type_defs_parser.set_defaults(functions_subcommand="type-definitions")
+
+        functions_deployments_parser = functions_subparsers.add_parser(
+            "deployments",
+            parents=[functions_path_parent, json_parent, verbose_parent],
+            help="List function deployment history across environments.",
+        )
+        functions_deployments_parser.set_defaults(functions_subcommand="deployments")
+
+        functions_start_parser = functions_subparsers.add_parser(
+            "start",
+            parents=[verbose_parent],
+            help="Manage the branch's start_function.",
+        )
+        functions_start_subparsers = functions_start_parser.add_subparsers(
+            dest="functions_start_subcommand", required=True
+        )
+        functions_start_get_parser = functions_start_subparsers.add_parser(
+            "get", parents=[functions_path_parent, json_parent, verbose_parent]
+        )
+        functions_start_get_parser.set_defaults(functions_start_subcommand="get")
+        functions_start_update_parser = functions_start_subparsers.add_parser(
+            "update", parents=[functions_path_parent, json_parent, verbose_parent]
+        )
+        functions_start_update_parser.add_argument(
+            "--code-file", type=str, required=True, dest="code_file"
+        )
+        functions_start_update_parser.set_defaults(functions_start_subcommand="update")
+
+        functions_end_parser = functions_subparsers.add_parser(
+            "end",
+            parents=[verbose_parent],
+            help="Manage the branch's end_function.",
+        )
+        functions_end_subparsers = functions_end_parser.add_subparsers(
+            dest="functions_end_subcommand", required=True
+        )
+        functions_end_get_parser = functions_end_subparsers.add_parser(
+            "get", parents=[functions_path_parent, json_parent, verbose_parent]
+        )
+        functions_end_get_parser.set_defaults(functions_end_subcommand="get")
+        functions_end_update_parser = functions_end_subparsers.add_parser(
+            "update", parents=[functions_path_parent, json_parent, verbose_parent]
+        )
+        functions_end_update_parser.add_argument(
+            "--code-file", type=str, required=True, dest="code_file"
+        )
+        functions_end_update_parser.set_defaults(functions_end_subcommand="update")
+        functions_start_parser.set_defaults(functions_subcommand="start")
+        functions_end_parser.set_defaults(functions_subcommand="end")
+
         # CONVERSATIONS
         conversations_path_parent = ArgumentParser(add_help=False)
         conversations_path_parent.add_argument(
@@ -1499,6 +1699,66 @@ class AgentStudioCLI:
                         output_path=args.output,
                         output_json=args.json,
                     )
+
+            elif args.command == "functions":
+                if args.functions_subcommand == "list":
+                    cls.functions_list(args.path, args.limit, args.offset, output_json=args.json)
+                elif args.functions_subcommand == "get":
+                    cls.functions_get(args.path, args.function_id, output_json=args.json)
+                elif args.functions_subcommand == "create":
+                    cls.functions_create(
+                        args.path,
+                        args.name,
+                        args.description,
+                        args.code_file,
+                        args.parameters,
+                        output_json=args.json,
+                    )
+                elif args.functions_subcommand == "update":
+                    cls.functions_update(
+                        args.path,
+                        args.function_id,
+                        name=args.name,
+                        description=args.description,
+                        code_file=args.code_file,
+                        parameters=args.parameters,
+                        force=args.force,
+                        output_json=args.json,
+                    )
+                elif args.functions_subcommand == "delete":
+                    cls.functions_delete(
+                        args.path, args.function_id, force=args.force, output_json=args.json
+                    )
+                elif args.functions_subcommand == "execute":
+                    cls.functions_execute(
+                        args.path, args.function_id, args.args, output_json=args.json
+                    )
+                elif args.functions_subcommand == "duplicate":
+                    cls.functions_duplicate(
+                        args.path, args.function_id, name=args.name, output_json=args.json
+                    )
+                elif args.functions_subcommand == "deploy":
+                    cls.functions_deploy(args.path, output_json=args.json)
+                elif args.functions_subcommand == "validate":
+                    cls.functions_validate(args.path, output_json=args.json)
+                elif args.functions_subcommand == "references":
+                    cls.functions_references(args.path, args.function_id, output_json=args.json)
+                elif args.functions_subcommand == "type-definitions":
+                    cls.functions_type_definitions(
+                        args.path, args.function_id, output_json=args.json
+                    )
+                elif args.functions_subcommand == "deployments":
+                    cls.functions_deployments(args.path, output_json=args.json)
+                elif args.functions_subcommand == "start":
+                    if args.functions_start_subcommand == "get":
+                        cls.functions_start_get(args.path, output_json=args.json)
+                    elif args.functions_start_subcommand == "update":
+                        cls.functions_start_update(args.path, args.code_file, output_json=args.json)
+                elif args.functions_subcommand == "end":
+                    if args.functions_end_subcommand == "get":
+                        cls.functions_end_get(args.path, output_json=args.json)
+                    elif args.functions_end_subcommand == "update":
+                        cls.functions_end_update(args.path, args.code_file, output_json=args.json)
 
             elif args.command == "start":
                 cls.start(base_path=args.base_path)
@@ -4030,6 +4290,313 @@ class AgentStudioCLI:
             else:
                 error(f"Failed to rollback deployment: {e}")
             sys.exit(1)
+
+    # ── functions (public Functions REST API) ──────────────────────────
+
+    @staticmethod
+    def _handle_function_conflict(e: FunctionConflictError, output_json: bool) -> None:
+        """Report a Functions API 409 conflict and exit(1)."""
+        if output_json:
+            json_print(
+                {
+                    "success": False,
+                    "error": str(e),
+                    "orphaned_references": e.orphaned_references,
+                }
+            )
+        else:
+            error(str(e))
+            for ref in e.orphaned_references:
+                console.print(f"  [error]-[/error] {ref}")
+        sys.exit(1)
+
+    @classmethod
+    def functions_list(
+        cls, base_path: str, limit: int = 20, offset: int = 0, output_json: bool = False
+    ) -> None:
+        """List functions on the project's current branch."""
+        project = cls._load_project(base_path, output_json=output_json)
+        functions = AgentStudioInterface.list_functions(
+            project.region, project.project_id, project.branch_id, limit, offset
+        )
+        if output_json:
+            json_print({"success": True, "functions": [asdict(f) for f in functions]})
+        elif not functions:
+            info("No functions found.")
+        else:
+            print_functions(functions)
+
+    @classmethod
+    def functions_get(cls, base_path: str, function_id: str, output_json: bool = False) -> None:
+        """Get a single function by ID."""
+        project = cls._load_project(base_path, output_json=output_json)
+        fn = AgentStudioInterface.get_function(
+            project.region, project.project_id, project.branch_id, function_id
+        )
+        if output_json:
+            json_print({"success": True, "function": asdict(fn)})
+        else:
+            print_function_detail(fn)
+
+    @classmethod
+    def functions_create(
+        cls,
+        base_path: str,
+        name: str,
+        description: str,
+        code_file: str,
+        parameters: Optional[str] = None,
+        output_json: bool = False,
+    ) -> None:
+        """Create a new function from a local code file."""
+        project = cls._load_project(base_path, output_json=output_json)
+        with open(code_file, "r", encoding="utf-8") as f:
+            code = f.read()
+        parsed_parameters = json.loads(parameters) if parameters else None
+        try:
+            fn = AgentStudioInterface.create_function(
+                project.region,
+                project.project_id,
+                project.branch_id,
+                name,
+                description,
+                code,
+                parsed_parameters,
+            )
+        except FunctionConflictError as e:
+            cls._handle_function_conflict(e, output_json)
+            return
+        if output_json:
+            json_print({"success": True, "function": asdict(fn)})
+        else:
+            success(f"Created function [bold]{fn.name}[/bold] ({fn.function_id})")
+
+    @classmethod
+    def functions_update(
+        cls,
+        base_path: str,
+        function_id: str,
+        name: Optional[str] = None,
+        description: Optional[str] = None,
+        code_file: Optional[str] = None,
+        parameters: Optional[str] = None,
+        force: bool = False,
+        output_json: bool = False,
+    ) -> None:
+        """Update an existing function."""
+        project = cls._load_project(base_path, output_json=output_json)
+        updates: dict[str, Any] = {}
+        if name is not None:
+            updates["name"] = name
+        if description is not None:
+            updates["description"] = description
+        if code_file is not None:
+            with open(code_file, "r", encoding="utf-8") as f:
+                updates["code"] = f.read()
+        if parameters is not None:
+            updates["parameters"] = json.loads(parameters)
+
+        if not updates:
+            if output_json:
+                json_print({"success": False, "error": "No updates provided."})
+            else:
+                error("No updates provided.")
+            sys.exit(1)
+
+        try:
+            fn = AgentStudioInterface.update_function(
+                project.region,
+                project.project_id,
+                project.branch_id,
+                function_id,
+                updates,
+                force=force,
+            )
+        except FunctionConflictError as e:
+            cls._handle_function_conflict(e, output_json)
+            return
+        if output_json:
+            json_print({"success": True, "function": asdict(fn)})
+        else:
+            success(f"Updated function [bold]{fn.name}[/bold] ({fn.function_id})")
+
+    @classmethod
+    def functions_delete(
+        cls, base_path: str, function_id: str, force: bool = False, output_json: bool = False
+    ) -> None:
+        """Delete a function."""
+        project = cls._load_project(base_path, output_json=output_json)
+        try:
+            AgentStudioInterface.delete_function(
+                project.region, project.project_id, project.branch_id, function_id, force=force
+            )
+        except FunctionConflictError as e:
+            cls._handle_function_conflict(e, output_json)
+            return
+        if output_json:
+            json_print({"success": True})
+        else:
+            success(f"Deleted function {function_id}")
+
+    @classmethod
+    def functions_execute(
+        cls, base_path: str, function_id: str, args_json: str, output_json: bool = False
+    ) -> None:
+        """Execute a function with the given JSON arguments."""
+        project = cls._load_project(base_path, output_json=output_json)
+        args = json.loads(args_json)
+        result = AgentStudioInterface.execute_function(
+            project.region, project.project_id, project.branch_id, function_id, args
+        )
+        if output_json:
+            json_print({"success": True, "result": asdict(result)})
+        else:
+            console.print(f"Runtime: {result.runtime}ms")
+            for log_line in result.logs:
+                console.print(f"[muted]{log_line}[/muted]")
+            console.print(json.dumps(result.body, indent=2))
+
+    @classmethod
+    def functions_duplicate(
+        cls,
+        base_path: str,
+        function_id: str,
+        name: Optional[str] = None,
+        output_json: bool = False,
+    ) -> None:
+        """Duplicate a function, optionally with a new name."""
+        project = cls._load_project(base_path, output_json=output_json)
+        try:
+            fn = AgentStudioInterface.duplicate_function(
+                project.region, project.project_id, project.branch_id, function_id, name
+            )
+        except FunctionConflictError as e:
+            cls._handle_function_conflict(e, output_json)
+            return
+        if output_json:
+            json_print({"success": True, "function": asdict(fn)})
+        else:
+            success(f"Duplicated function as [bold]{fn.name}[/bold] ({fn.function_id})")
+
+    @classmethod
+    def functions_deploy(cls, base_path: str, output_json: bool = False) -> None:
+        """Deploy all draft functions on the current branch."""
+        project = cls._load_project(base_path, output_json=output_json)
+        result = AgentStudioInterface.deploy_functions(
+            project.region, project.project_id, project.branch_id
+        )
+        if output_json:
+            json_print({"success": True, **result})
+        else:
+            success(f"Deployed functions (version {result.get('deployment_version')})")
+
+    @classmethod
+    def functions_validate(cls, base_path: str, output_json: bool = False) -> None:
+        """Validate all functions on the current branch."""
+        project = cls._load_project(base_path, output_json=output_json)
+        valid, issues = AgentStudioInterface.validate_functions(
+            project.region, project.project_id, project.branch_id
+        )
+        if output_json:
+            json_print({"success": True, "valid": valid, "issues": [asdict(i) for i in issues]})
+        else:
+            print_function_validation_issues(valid, issues)
+
+    @classmethod
+    def functions_references(
+        cls, base_path: str, function_id: str, output_json: bool = False
+    ) -> None:
+        """Show the flow steps that reference a function."""
+        project = cls._load_project(base_path, output_json=output_json)
+        references = AgentStudioInterface.get_function_references(
+            project.region, project.project_id, project.branch_id, function_id
+        )
+        if output_json:
+            json_print({"success": True, "references": [asdict(r) for r in references]})
+        else:
+            print_function_references(references)
+
+    @classmethod
+    def functions_type_definitions(
+        cls, base_path: str, function_id: str, output_json: bool = False
+    ) -> None:
+        """Show Python type stubs for IDE autocomplete for a function."""
+        project = cls._load_project(base_path, output_json=output_json)
+        code = AgentStudioInterface.get_function_type_definitions(
+            project.region, project.project_id, project.branch_id, function_id
+        )
+        if output_json:
+            json_print({"success": True, "code": code})
+        else:
+            print_code(code, line_numbers=False)
+
+    @classmethod
+    def functions_deployments(cls, base_path: str, output_json: bool = False) -> None:
+        """List function deployment history across environments."""
+        project = cls._load_project(base_path, output_json=output_json)
+        deployments = AgentStudioInterface.list_function_deployments(
+            project.region, project.project_id, project.branch_id
+        )
+        if output_json:
+            json_print({"success": True, "deployments": [asdict(d) for d in deployments]})
+        else:
+            print_function_deployments(deployments)
+
+    @classmethod
+    def functions_start_get(cls, base_path: str, output_json: bool = False) -> None:
+        """Get the branch's start_function."""
+        project = cls._load_project(base_path, output_json=output_json)
+        fn = AgentStudioInterface.get_start_function(
+            project.region, project.project_id, project.branch_id
+        )
+        if output_json:
+            json_print({"success": True, "start_function": asdict(fn)})
+        else:
+            print_code(fn.code)
+
+    @classmethod
+    def functions_start_update(
+        cls, base_path: str, code_file: str, output_json: bool = False
+    ) -> None:
+        """Update the branch's start_function code from a local file."""
+        project = cls._load_project(base_path, output_json=output_json)
+        with open(code_file, "r", encoding="utf-8") as f:
+            code = f.read()
+        fn = AgentStudioInterface.update_start_function(
+            project.region, project.project_id, project.branch_id, code
+        )
+        if output_json:
+            json_print({"success": True, "start_function": asdict(fn)})
+        else:
+            success("Updated start_function.")
+
+    @classmethod
+    def functions_end_get(cls, base_path: str, output_json: bool = False) -> None:
+        """Get the branch's end_function."""
+        project = cls._load_project(base_path, output_json=output_json)
+        fn = AgentStudioInterface.get_end_function(
+            project.region, project.project_id, project.branch_id
+        )
+        if output_json:
+            json_print({"success": True, "end_function": asdict(fn)})
+        else:
+            print_code(fn.code)
+
+    @classmethod
+    def functions_end_update(
+        cls, base_path: str, code_file: str, output_json: bool = False
+    ) -> None:
+        """Update the branch's end_function code from a local file."""
+        project = cls._load_project(base_path, output_json=output_json)
+        with open(code_file, "r", encoding="utf-8") as f:
+            code = f.read()
+        fn = AgentStudioInterface.update_end_function(
+            project.region, project.project_id, project.branch_id, code
+        )
+        if output_json:
+            json_print({"success": True, "end_function": asdict(fn)})
+        else:
+            success("Updated end_function.")
 
     # ── conversations ────────────────────────────────────────────────
 
