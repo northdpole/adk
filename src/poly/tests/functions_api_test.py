@@ -214,6 +214,19 @@ class ExecuteAndActionEndpointTests(unittest.TestCase):
 
     @patch("poly.handlers.platform_api.retrieve_api_key", return_value="fake-key")
     @patch("requests.request")
+    def test_duplicate_function_name_collision_raises_conflict(self, mock_request, mock_api_key):
+        mock_request.return_value = _mock_response(
+            status_code=409,
+            json_body={"message": "Name already exists", "orphaned_references": []},
+        )
+
+        with self.assertRaises(FunctionConflictError):
+            FunctionsAPIHandler.duplicate_function(
+                "dev", "proj-1", "branch-1", "fn-1", name="dup_name"
+            )
+
+    @patch("poly.handlers.platform_api.retrieve_api_key", return_value="fake-key")
+    @patch("requests.request")
     def test_deploy_functions(self, mock_request, mock_api_key):
         mock_request.return_value = _mock_response(
             json_body={
@@ -320,6 +333,36 @@ class StartEndFunctionTests(unittest.TestCase):
         )
 
         fn = FunctionsAPIHandler.get_start_function("dev", "proj-1", "branch-1")
+
+        self.assertIsInstance(fn, StartEndFunction)
+        self.assertEqual(fn.version, "v1")
+
+    @patch("poly.handlers.platform_api.retrieve_api_key", return_value="fake-key")
+    @patch("requests.request")
+    def test_update_start_function(self, mock_request, mock_api_key):
+        mock_request.return_value = _mock_response(
+            json_body={
+                "code": "def start_function(conv):\n    pass\n",
+                "errors": [],
+                "version": "v2",
+            }
+        )
+
+        fn = FunctionsAPIHandler.update_start_function(
+            "dev", "proj-1", "branch-1", "def start_function(conv):\n    pass\n"
+        )
+
+        self.assertEqual(fn.version, "v2")
+        self.assertEqual(mock_request.call_args.kwargs["method"], "PUT")
+
+    @patch("poly.handlers.platform_api.retrieve_api_key", return_value="fake-key")
+    @patch("requests.request")
+    def test_get_end_function(self, mock_request, mock_api_key):
+        mock_request.return_value = _mock_response(
+            json_body={"code": "def end_function(conv):\n    pass\n", "errors": [], "version": "v1"}
+        )
+
+        fn = FunctionsAPIHandler.get_end_function("dev", "proj-1", "branch-1")
 
         self.assertIsInstance(fn, StartEndFunction)
         self.assertEqual(fn.version, "v1")

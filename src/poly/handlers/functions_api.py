@@ -324,12 +324,16 @@ class FunctionsAPIHandler:
         function_id: str,
         name: ty.Optional[str] = None,
     ) -> RemoteFunction:
-        """Duplicate a function, optionally with a new name."""
+        """Duplicate a function, optionally with a new name.
+
+        Raises:
+            FunctionConflictError: On a 409 explicit-name collision.
+        """
         endpoint = FUNCTION_DUPLICATE_URL.format(
             project_id=project_id, branch_id=branch_id, function_id=function_id
         )
         data = {"name": name} if name else None
-        response = PlatformAPIHandler.make_request(region, endpoint, "POST", data=data)
+        response = _request_translating_conflicts(region, endpoint, "POST", data=data)
         return RemoteFunction.from_dict(response)
 
     @staticmethod

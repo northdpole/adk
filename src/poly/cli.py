@@ -1316,11 +1316,15 @@ class AgentStudioCLI:
             dest="functions_start_subcommand", required=True
         )
         functions_start_get_parser = functions_start_subparsers.add_parser(
-            "get", parents=[functions_path_parent, json_parent, verbose_parent]
+            "get",
+            parents=[functions_path_parent, json_parent, verbose_parent],
+            help="Get the branch's start_function code.",
         )
         functions_start_get_parser.set_defaults(functions_start_subcommand="get")
         functions_start_update_parser = functions_start_subparsers.add_parser(
-            "update", parents=[functions_path_parent, json_parent, verbose_parent]
+            "update",
+            parents=[functions_path_parent, json_parent, verbose_parent],
+            help="Update the branch's start_function code from a local file.",
         )
         functions_start_update_parser.add_argument(
             "--code-file", type=str, required=True, dest="code_file"
@@ -1336,11 +1340,15 @@ class AgentStudioCLI:
             dest="functions_end_subcommand", required=True
         )
         functions_end_get_parser = functions_end_subparsers.add_parser(
-            "get", parents=[functions_path_parent, json_parent, verbose_parent]
+            "get",
+            parents=[functions_path_parent, json_parent, verbose_parent],
+            help="Get the branch's end_function code.",
         )
         functions_end_get_parser.set_defaults(functions_end_subcommand="get")
         functions_end_update_parser = functions_end_subparsers.add_parser(
-            "update", parents=[functions_path_parent, json_parent, verbose_parent]
+            "update",
+            parents=[functions_path_parent, json_parent, verbose_parent],
+            help="Update the branch's end_function code from a local file.",
         )
         functions_end_update_parser.add_argument(
             "--code-file", type=str, required=True, dest="code_file"
